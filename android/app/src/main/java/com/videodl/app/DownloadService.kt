@@ -111,7 +111,7 @@ object Notifier {
         val one = active.singleOrNull()
         val text = when (one?.status) {
             "merging" -> "合併聲音和畫面…"
-            "converting" -> "轉換成 MP4…"
+            "converting" -> "轉換格式…"
             "saving" -> "存到手機裡…"
             else -> listOfNotNull(
                 if (total > 0) "${fmtSize(done)} / ${fmtSize(total)}" else null,

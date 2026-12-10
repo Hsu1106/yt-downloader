@@ -49,6 +49,12 @@ android {
     buildFeatures {
         compose = true
     }
+    // MP3 編碼器（LAME，C 原始碼在 src/main/cpp）
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+        }
+    }
 }
 
 // 内置的解析内核版本：和电脑版一致；yt-dlp-ejs（YouTube 验证脚本）必须和 yt-dlp 配套，升级时两个一起改

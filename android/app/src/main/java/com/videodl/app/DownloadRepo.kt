@@ -31,10 +31,16 @@ class VideoItem(val url: String) {
     var error by mutableStateOf("")
     var options by mutableStateOf(listOf<QualityOpt>())
     var key = ""
+    // 播放清單：state = "list"
+    var entries by mutableStateOf(listOf<Entry>())
 }
+
+/** 播放清單裡的一部影片 */
+data class Entry(val url: String, val title: String, val duration: Double)
 
 class DownloadTask(val id: Long, val item: VideoItem, val optIndex: Int) {
     val tag = item.options[optIndex].tag
+    val mp3 = item.options[optIndex].kind == "audio"      // 只要聲音：下載後轉成 MP3
     val title = item.title
     // queued / running / merging / converting / saving / done / failed / cancelled
     var status by mutableStateOf("queued")
@@ -122,32 +128,41 @@ object DownloadRepo {
                     val stop = { task.isCancelled }
                     if (stop()) throw CancellationException("已取消")
                     var ext = r.optString("ext", "mp4")
-                    var output = if (files.size == 2) {
-                        setStatus(task, "merging")
-                        val webm = ext == "webm"          // YouTube 2K/4K 的 VP9 只能合併成 WebM
-                        File(work, if (webm) "merged.webm" else "merged.mp4").also {
-                            Muxer.merge(files[0], files[1], it, webm, isCancelled = stop)
-                            ext = if (webm) "webm" else "mp4"
-                        }
-                    } else files[0]
-                    if (files.size == 1 && Muxer.isMpegTs(output)) {
+                    var output: File
+                    if (task.mp3) {
                         setStatus(task, "converting")
-                        val mp4 = File(work, "remux.mp4")
-                        try {
-                            Muxer.remux(output, mp4, isCancelled = stop)
-                            output = mp4
-                            ext = "mp4"
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            mp4.delete()
-                            ext = "ts"
+                        output = File(work, "audio.mp3")
+                        Mp3Encoder.convert(files[0], output, isCancelled = stop, onProgress = { p ->
+                            scope.launch(Dispatchers.Main) { task.progress = p }
+                        })
+                        ext = "mp3"
+                    } else {
+                        output = if (files.size == 2) {
+                            setStatus(task, "merging")
+                            File(work, "merged.mp4").also {
+                                Muxer.merge(files[0], files[1], it, false, isCancelled = stop)
+                                ext = "mp4"
+                            }
+                        } else files[0]
+                        if (files.size == 1 && Muxer.isMpegTs(output)) {
+                            setStatus(task, "converting")
+                            val mp4 = File(work, "remux.mp4")
+                            try {
+                                Muxer.remux(output, mp4, isCancelled = stop)
+                                output = mp4
+                                ext = "mp4"
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                mp4.delete()
+                                ext = "ts"
+                            }
                         }
                     }
                     if (stop()) throw CancellationException("已取消")
                     setStatus(task, "saving")
                     task.mime = Storage.mimeOf(ext)
-                    val name = Storage.safeName(r.getString("title")) + " [${r.getString("tag")}].$ext"
+                    val name = Storage.safeName(r.getString("title")) + ".$ext"
                     val uri = Storage.saveToDownloads(app, output, name, task.mime, isCancelled = stop)
                     runCatching { PyBridge.historyAdd(task.item.key, r.optInt("index", task.optIndex), uri.toString(), output.length()) }
                     withContext(Dispatchers.Main) {

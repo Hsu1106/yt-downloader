@@ -18,6 +18,7 @@ import java.io.File
 object MediaCaps {
     const val AV1 = "video/av01"
     const val VP9 = "video/x-vnd.on2.vp9"
+    private const val ONLY_H264 = true
 
     private lateinit var cacheDir: File
     private val muxCache = HashMap<String, Boolean>()
@@ -72,6 +73,8 @@ object MediaCaps {
      */
     @Suppress("FunctionName")
     fun container_for(codec: String, w: Int, h: Int, fps: Double, hdr: Boolean): String {
+        // 長輩版：不要 VP9 / AV1（WebM、舊手機和電視常常放不了），只留 H.264 的 MP4
+        if (ONLY_H264) return ""
         val mime = when (codec) { "av1" -> AV1; "vp9" -> VP9; else -> return "" }
         if (w > 0 && h > 0 && !canDecode(mime, w, h, fps, hdr)) return ""
         return when {

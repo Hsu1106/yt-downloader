@@ -31,6 +31,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -196,6 +197,7 @@ private fun VideoCard(item: VideoItem, vm: MainViewModel) {
                     Spacer(Modifier.width(14.dp))
                     Text("正在讀取影片資料…", style = MaterialTheme.typography.bodyLarge)
                 }
+                "list" -> PlaylistBody(item, vm)
                 "error" -> {
                     Text("讀取失敗", style = MaterialTheme.typography.titleMedium, color = Red)
                     Text(item.error, style = MaterialTheme.typography.bodyMedium)
@@ -211,21 +213,64 @@ private fun VideoCard(item: VideoItem, vm: MainViewModel) {
                     val meta = listOf(item.uploader, if (item.duration > 0) "長度 ${fmtDuration(item.duration)}" else "")
                         .filter { it.isNotEmpty() }.joinToString("  ·  ")
                     if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodyMedium, color = Gray)
-                    Text("選擇畫質", style = MaterialTheme.typography.titleMedium)
+                    Text("要下載成", style = MaterialTheme.typography.titleMedium)
+                    // 只列 MP4 影片各畫質 + 一個「只要聲音（MP3）」
+                    val firstAudio = item.options.indexOfFirst { it.kind == "audio" }
                     item.options.forEachIndexed { i, o ->
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { vm.selected = i }
-                            .padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected = vm.selected == i, onClick = { vm.selected = i })
-                            val name = if (o.kind == "audio") "只要聲音" else o.label
-                            val size = if (o.size > 0) "（約 ${fmtSize(o.size)}）" else ""
-                            Text(name + size, style = MaterialTheme.typography.bodyLarge)
-                        }
+                        if (o.kind == "audio" && i != firstAudio) return@forEachIndexed
+                        if (o.label.contains("WebM", ignoreCase = true)) return@forEachIndexed
+                        val name = if (o.kind == "audio") "只要聲音（MP3）" else "影片 MP4 · ${o.tag}"
+                        val size = if (o.size > 0 && o.kind != "audio") "（約 ${fmtSize(o.size)}）" else ""
+                        Choice(name + size, vm.selected == i) { vm.selected = i }
                     }
                     BigButton("⬇  下載") { vm.download() }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun Choice(text: String, selected: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(selected = selected, onClick = onClick)
+        Text(text, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+/** 播放清單：勾選要的幾首，選 MP3 或 MP4，一次下載 */
+@Composable
+private fun PlaylistBody(item: VideoItem, vm: MainViewModel) {
+    Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    Text("播放清單，共 ${item.entries.size} 首。勾選想要的，再按下面的「下載」。",
+        style = MaterialTheme.typography.bodyMedium, color = Gray)
+    Text("要下載成", style = MaterialTheme.typography.titleMedium)
+    Choice("只要聲音（MP3）", vm.listAsMp3) { vm.listAsMp3 = true }
+    Choice("影片（MP4）", !vm.listAsMp3) { vm.listAsMp3 = false }
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        OutlinedButton(onClick = { vm.pickAll(true) }, modifier = Modifier.height(56.dp)) {
+            Text("全選", style = MaterialTheme.typography.labelLarge)
+        }
+        OutlinedButton(onClick = { vm.pickAll(false) }, modifier = Modifier.height(56.dp)) {
+            Text("全不選", style = MaterialTheme.typography.labelLarge)
+        }
+    }
+    item.entries.forEachIndexed { i, e ->
+        val on = i in vm.picked
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { vm.togglePick(i) }
+            .background(if (on) Color(0xFFFFEBEE) else Color.Transparent).padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = on, onCheckedChange = { vm.togglePick(i) })
+            Column(Modifier.weight(1f)) {
+                Text("${i + 1}. ${e.title}", style = MaterialTheme.typography.bodyLarge, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis)
+                if (e.duration > 0) Text(fmtDuration(e.duration), style = MaterialTheme.typography.bodyMedium, color = Gray)
+            }
+        }
+    }
+    if (vm.batchStatus.isNotEmpty()) Text(vm.batchStatus, style = MaterialTheme.typography.bodyLarge, color = Red)
+    BigButton(if (vm.picked.isEmpty()) "請先勾選" else "⬇  下載選的 ${vm.picked.size} 首") { vm.downloadPicked() }
 }
 
 @Composable
@@ -238,7 +283,7 @@ private fun TaskCard(task: DownloadTask) {
                 "queued" -> "排隊中" to Gray
                 "running" -> (if (task.total > 0) "下載中 ${(task.progress * 100).toInt()}%" else "下載中") to Red
                 "merging" -> "合併聲音和畫面…" to Red
-                "converting" -> "轉換格式…" to Red
+                "converting" -> (if (task.mp3) "轉成 MP3 ${(task.progress * 100).toInt()}%" else "轉換格式…") to Red
                 "saving" -> "存到手機裡…" to Red
                 "done" -> "✓ 下載好了" to Green
                 "cancelled" -> "已取消" to Gray

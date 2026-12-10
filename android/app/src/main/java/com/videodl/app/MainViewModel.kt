@@ -3,6 +3,7 @@ package com.videodl.app
 import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -74,7 +75,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             val r = runCatching { PyBridge.parse(url) }
                 .getOrElse { e -> JSONObject().put("error", e.message ?: "讀取影片失敗") }
-            withContext(Dispatchers.Main) { apply(v, r) }
+            withContext(Dispatchers.Main) {
+                apply(v, r)
+                if (v.state == "ok") selected = defaultOption(v.options)
+            }
         }
     }
 
@@ -85,10 +89,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val r = r0.optJSONArray("videos")?.optJSONObject(0) ?: r0
         when {
             r.has("error") -> { v.error = r.getString("error"); v.state = "error" }
-            r.has("playlist") || !r.has("options") -> {
-                v.error = "這是一個播放清單，請打開其中一部影片，再按「分享」→「複製連結」"
-                v.state = "error"
+            r.has("playlist") -> {
+                val p = r.getJSONObject("playlist")
+                val arr = p.optJSONArray("entries")
+                v.title = p.optString("title").ifEmpty { "播放清單" }
+                v.entries = List(arr?.length() ?: 0) { i ->
+                    val e = arr!!.getJSONObject(i)
+                    Entry(e.getString("url"), e.optString("title"), e.optDouble("duration", 0.0).takeIf { !it.isNaN() } ?: 0.0)
+                }
+                picked.clear()
+                if (v.entries.isEmpty()) { v.error = "播放清單是空的"; v.state = "error" } else v.state = "list"
             }
+            !r.has("options") -> { v.error = "讀不到這部影片"; v.state = "error" }
             else -> {
                 v.key = r.getString("key")
                 v.title = r.optString("title")
@@ -100,7 +112,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val o = arr.getJSONObject(i)
                     QualityOpt(o.getString("label"), o.getString("tag"), o.getString("kind"), o.optLong("size"), o.optInt("res"))
                 }
-                selected = defaultOption(v.options)
                 v.state = "ok"
             }
         }
@@ -110,6 +121,48 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun defaultOption(opts: List<QualityOpt>): Int {
         val videos = opts.withIndex().filter { it.value.kind == "video" }
         return videos.firstOrNull { it.value.res in 1..1080 }?.index ?: videos.firstOrNull()?.index ?: 0
+    }
+
+    // ------------------------------------------------------------ 播放清單：勾選幾首再下載
+    /** 勾選的影片（播放清單裡的位置） */
+    val picked = mutableStateListOf<Int>()
+    /** 播放清單要下載成：true = 只要聲音（MP3），false = 影片（MP4） */
+    var listAsMp3 by mutableStateOf(true)
+    var batchStatus by mutableStateOf("")
+        private set
+
+    fun togglePick(i: Int) { if (i in picked) picked.remove(i) else picked.add(i) }
+
+    fun pickAll(on: Boolean) {
+        picked.clear()
+        if (on) item?.entries?.indices?.let { picked.addAll(it) }
+    }
+
+    fun downloadPicked() {
+        val list = item ?: return
+        val chosen = picked.sorted().mapNotNull { list.entries.getOrNull(it) }
+        if (chosen.isEmpty()) { toast("請先勾選要下載的影片"); return }
+        if (batchStatus.isNotEmpty()) { toast("上一批還在準備中，請稍等"); return }
+        val mp3 = listAsMp3
+        picked.clear()
+        toast("✓ 開始下載 ${chosen.size} 首，可以先去做別的事")
+        viewModelScope.launch(Dispatchers.IO) {
+            var failed = 0
+            chosen.forEachIndexed { i, e ->
+                withContext(Dispatchers.Main) { batchStatus = "正在準備第 ${i + 1} / ${chosen.size} 首…" }
+                val r = runCatching { PyBridge.parse(e.url) }.getOrElse { JSONObject().put("error", it.message ?: "") }
+                val v = VideoItem(e.url)
+                withContext(Dispatchers.Main) {
+                    apply(v, r)
+                    val idx = if (mp3) v.options.indexOfFirst { it.kind == "audio" } else defaultOption(v.options)
+                    if (v.state == "ok" && idx >= 0 && idx < v.options.size) DownloadRepo.enqueue(v, idx) else failed++
+                }
+            }
+            withContext(Dispatchers.Main) {
+                batchStatus = ""
+                if (failed > 0) toast("有 $failed 首讀取失敗（可能是私人或已刪除的影片）")
+            }
+        }
     }
 
     fun download() {
