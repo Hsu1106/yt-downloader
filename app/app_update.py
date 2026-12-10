@@ -26,13 +26,13 @@ import urllib.request
 
 from . import APP_VERSION
 
-REPO = 'MoyerZhang-Claude/link-downloader'
+REPO = 'Hsu1106/yt-downloader'      # 長輩版：只看自己 fork 的發佈
 RELEASES_PAGE = f'https://github.com/{REPO}/releases/latest'
 _API = f'https://api.github.com/repos/{REPO}/releases/latest'
 
 _ASSET = {
     'windows': re.compile(r'^LinkDownloader-(\d+(?:\.\d+)*)-windows(?:-setup\.exe|\.zip)$'),
-    'android': re.compile(r'^LinkDownloader-(\d+(?:\.\d+)*)-android\.apk$'),
+    'android': re.compile(r'^YTDownloader-(\d+(?:\.\d+)*)-android\.apk$'),
 }
 _PLATFORM_TAGS = {'windows': ('电脑版', 'Windows', 'PC', '桌面版'), 'android': ('安卓版', 'Android', '手机版')}
 GROUPS = ('新功能', '改进', '修复')

@@ -1,0 +1,111 @@
+# 編譯安卓 APK：每次推送到 main（或在 Actions 頁手動按 Run workflow）自動編譯。
+# - 有設定 SIGNING_PASSWORD 這個 Secret：用正式金鑰簽名，發佈成 Release（App 內的「檢查更新」會看到）
+# - 沒設定：用臨時金鑰簽名，發佈成「預發佈」測試版（不會推送給長輩，也不能覆蓋安裝正式版）
+# 編譯失敗時，錯誤記錄會推到 ci-logs 分支，方便查看。
+name: 編譯 APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - 'app/**'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: actions/setup-python@v5
+        id: py
+        with:
+          python-version: '3.13'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: 準備簽名金鑰
+        id: sign
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [ -n "$SIGNING_PASSWORD" ]; then
+            mkdir -p 签名密钥
+            printf '%s' "$SIGNING_PASSWORD" > /tmp/pw
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in android/signing/release.jks.enc \
+              -out 签名密钥/release.jks -pass file:/tmp/pw
+            rm /tmp/pw
+            {
+              echo "storeFile=release.jks"
+              echo "storePassword=$SIGNING_PASSWORD"
+              echo "keyAlias=ytdl"
+              echo "keyPassword=$SIGNING_PASSWORD"
+            } > 签名密钥/keystore.properties
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 編譯
+        working-directory: android
+        env:
+          CHAQUOPY_BUILD_PYTHON: ${{ steps.py.outputs.python-path }}
+        run: |
+          chmod +x gradlew
+          TASK=assembleRelease
+          [ "${{ steps.sign.outputs.signed }}" = "true" ] || TASK=assembleDebug
+          set -o pipefail
+          ./gradlew --no-daemon --stacktrace $TASK 2>&1 | tee ../build.log
+
+      - name: 發佈
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(grep -oP 'versionName = "\K[^"]+' android/app/build.gradle.kts)
+          if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
+            SRC=$(ls android/app/build/outputs/apk/release/*.apk | head -1)
+            TAG="v$VER"; NAME="YTDownloader-$VER-android.apk"; PRE=""
+          else
+            SRC=$(ls android/app/build/outputs/apk/debug/*.apk | head -1)
+            TAG="test-$VER"; NAME="YTDownloader-$VER-test.apk"; PRE="--prerelease"
+          fi
+          cp "$SRC" "$NAME"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$NAME" --clobber
+          else
+            gh release create "$TAG" "$NAME" $PRE --title "$TAG" \
+              --notes "## 更新內容"$'\n'"- 版本 $VER"
+          fi
+
+      - name: 失敗時保存錯誤記錄
+        if: failure()
+        run: |
+          [ -f build.log ] || echo "no build log (failed before build step)" > build.log
+          mkdir -p /tmp/logs
+          { echo "run: ${{ github.run_id }} commit: ${{ github.sha }}"; echo "=== errors ==="
+            grep -nE "^e: |error:|FAILURE|What went wrong|Caused by|Exception" build.log | head -200
+            echo "=== tail ==="; tail -n 300 build.log; } > /tmp/logs/build.log
+          git config user.name "ci"
+          git config user.email "ci@users.noreply.github.com"
+          git checkout --orphan ci-logs-tmp
+          git rm -rfq . || true
+          rm -rf ./* 2>/dev/null || true
+          cp /tmp/logs/build.log .
+          git add build.log
+          git commit -qm "build log ${{ github.run_id }}"
+          git push -f origin HEAD:ci-logs

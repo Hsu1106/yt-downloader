@@ -11,7 +11,7 @@ import java.io.File
 
 /** 保存到手机的「下载/链接解析下载器」文件夹（Android 10+ 不需要存储权限）。网盘文件在里面的「网盘」文件夹。 */
 object Storage {
-    const val FOLDER = "链接解析下载器"
+    const val FOLDER = "影片下載"
     const val DANMAKU_FOLDER = "弹幕数据"
     const val SUBS_FOLDER = "字幕"          // 主文件夹里只放视频（用户要求）
 

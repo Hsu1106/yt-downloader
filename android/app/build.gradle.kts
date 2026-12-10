@@ -11,11 +11,11 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.videodl.app"
+        applicationId = "com.hsu1106.ytdownloader"   // 和原版不同：兩個 App 可以同時裝
         minSdk = 29                 // Android 10+：可以免权限写入「下载」文件夹
         targetSdk = 36
-        versionCode = 18
-        versionName = "2.7.0"
+        versionCode = 1
+        versionName = "1.0.0"
         ndk {
             abiFilters += listOf("arm64-v8a")     // 手机基本都是 arm64，只打这一种，安装包小一半
         }
@@ -49,44 +49,7 @@ android {
     buildFeatures {
         compose = true
     }
-    // 网盘引擎是一个可执行文件（libpanengine.so）：安装时要解压到 nativeLibraryDir 才能运行
-    packaging {
-        jniLibs {
-            useLegacyPackaging = true
-        }
-    }
-    sourceSets {
-        getByName("main") {
-            jniLibs.srcDir(layout.buildDirectory.dir("panlib").get().asFile)
-        }
-    }
 }
-
-// 网盘下载引擎（Go，源码在项目根目录的 pan/，和电脑版同一份）：用 NDK 编译成安卓可执行文件。
-// 文件名必须是 lib*.so，安装时才会放进 App 可以执行的目录。需要 Go 1.26+ 和 Android NDK。
-val buildPanEngine = tasks.register<Exec>("buildPanEngine") {
-    val panDir = rootProject.file("../pan")
-    val out = layout.buildDirectory.file("panlib/arm64-v8a/libpanengine.so")
-    inputs.dir(panDir.resolve("internal"))
-    inputs.dir(panDir.resolve("cmd/pan-engine"))
-    inputs.file(panDir.resolve("go.mod"))
-    outputs.file(out)
-    val sdkDir = Properties().apply {
-        rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
-    }.getProperty("sdk.dir") ?: System.getenv("ANDROID_HOME") ?: "${System.getenv("LOCALAPPDATA")}/Android/Sdk"
-    val ndk = File(sdkDir, "ndk").listFiles()?.filter { it.isDirectory }?.maxByOrNull { it.name }
-        ?: error("找不到 Android NDK（$sdkDir/ndk）")
-    val windows = System.getProperty("os.name").lowercase().contains("windows")
-    val host = if (windows) "windows-x86_64" else if (System.getProperty("os.name").lowercase().contains("mac")) "darwin-x86_64" else "linux-x86_64"
-    val clang = File(ndk, "toolchains/llvm/prebuilt/$host/bin/aarch64-linux-android29-clang" + if (windows) ".cmd" else "")
-    workingDir = panDir
-    environment("GOOS", "android")
-    environment("GOARCH", "arm64")
-    environment("CGO_ENABLED", "1")          // 用 Android 自己的 DNS 解析（纯 Go 在安卓上找不到 DNS 服务器）
-    environment("CC", clang.absolutePath)
-    commandLine("go", "build", "-tags", "nowebtorrent,purego_utp", "-trimpath", "-ldflags", "-s -w", "-o", out.get().asFile.absolutePath, "./cmd/pan-engine")
-}
-tasks.named("preBuild") { dependsOn(buildPanEngine) }
 
 // 内置的解析内核版本：和电脑版一致；yt-dlp-ejs（YouTube 验证脚本）必须和 yt-dlp 配套，升级时两个一起改
 val ytDlpVersion = "2026.11.23"
@@ -154,11 +117,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("io.coil-kt.coil3:coil-compose:3.6.3")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
-    // 弹幕版：用手机硬件编码器把弹幕画进视频（谷歌官方 Media3）
-    val media3 = "1.11.1"
-    implementation("androidx.media3:media3-transformer:$media3")
-    implementation("androidx.media3:media3-effect:$media3")
-    implementation("androidx.media3:media3-common:$media3")
     // YouTube 的 JS 验证：借用系统 WebView 的 V8 引擎（手机上没有 Node.js）
     implementation("androidx.javascriptengine:javascriptengine:1.1.1")
 }

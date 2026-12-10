@@ -39,7 +39,7 @@ def release(body=NOTES, version='9.9.9', digest='sha256:' + 'ab' * 32):
         return {'name': name, 'size': size, 'browser_download_url': f'https://example.invalid/{name}', 'digest': digest}
     return {'html_url': 'https://example.invalid/release', 'published_at': '2026-11-10T08:00:00Z', 'body': body,
             'assets': [asset(f'LinkDownloader-{version}-windows.zip', 200), asset(f'LinkDownloader-{version}-windows-setup.exe', 100),
-                       asset('LinkDownloader-2.1.1-android.apk', 50), asset('notes.txt', 1)]}
+                       asset('YTDownloader-2.1.1-android.apk', 50), asset('notes.txt', 1)]}
 
 
 class ParseRelease(unittest.TestCase):
